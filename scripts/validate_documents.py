@@ -42,6 +42,44 @@ def validate_markdown(text: str) -> list[Diagnostic]:
     return found
 
 
+def validate_markdown_links(path: Path, text: str) -> list[Diagnostic]:
+    found: list[Diagnostic] = []
+    root = path.resolve().parent
+    while root != root.parent:
+        if (root / ".git").exists():
+            break
+        root = root.parent
+    fence_marker: tuple[str, int] | None = None
+    for line_no, line in enumerate(text.splitlines(), 1):
+        fence_match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence_marker is not None:
+            if fence_match and fence_match.group(1)[0] == fence_marker[0] and len(fence_match.group(1)) >= fence_marker[1]:
+                fence_marker = None
+            continue
+        if fence_match:
+            fence_marker = (fence_match.group(1)[0], len(fence_match.group(1)))
+            continue
+        searchable = re.sub(r"`+[^`]*`+", lambda match: " " * len(match.group(0)), line)
+        for match in re.finditer(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+['\"].*['\"])?\)", searchable):
+            target = match.group(1).strip().strip("<>")
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_path = target.split("#", 1)[0]
+            if not target_path:
+                continue
+            candidate = (path.parent / target_path).resolve()
+            try:
+                candidate.relative_to(root)
+            except ValueError:
+                found.append(Diagnostic(line_no, "warning", "LOCAL_LINK_ESCAPE",
+                                        f"Local Markdown link leaves the repository: {target_path}"))
+                continue
+            if not candidate.exists():
+                found.append(Diagnostic(line_no, "warning", "BROKEN_LOCAL_LINK",
+                                        f"Local Markdown link target does not exist: {target_path}"))
+    return found
+
+
 class _HTMLDirectionParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -101,7 +139,7 @@ def validate_document(path: Path) -> list[Diagnostic]:
     if suffix in {".html", ".htm"}:
         return validate_html(text)
     if suffix in {".md", ".markdown"}:
-        return validate_markdown(text)
+        return validate_markdown(text) + validate_markdown_links(path, text)
     if suffix in {".txt"}:
         return []
     return [Diagnostic(1, "warning", "UNKNOWN_FORMAT", f"Unsupported document type: {suffix or '(none)'}")]

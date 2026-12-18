@@ -38,7 +38,7 @@ docs/                   Architecture, usage, limitations, testing
 No third-party Python package is required. Python 3.10 or newer is recommended.
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/Ibrahim-Abd-ElQader/arabic-mixed-writing-skill.git
 cd arabic-mixed-writing-skill
 python -m unittest discover -s tests -v
 ```

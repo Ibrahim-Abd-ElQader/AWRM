@@ -22,6 +22,15 @@ class BidiTests(unittest.TestCase):
         text = "راجع https://example.com/docs?q=1 ثم تابع."
         self.assertEqual(check_bidi(text), [])
 
+    def test_nested_balanced_isolates(self):
+        text = "\u2066outer \u2067داخل\u2069 more\u2069"
+        self.assertEqual(check_bidi(text), [])
+
+    def test_mixed_isolate_unbalanced(self):
+        text = "\u2067مرحبا \u2066English"
+        items = check_bidi(text)
+        self.assertTrue(any(i.code == "UNBALANCED_ISOLATE" for i in items))
+
 
 if __name__ == "__main__":
     unittest.main()

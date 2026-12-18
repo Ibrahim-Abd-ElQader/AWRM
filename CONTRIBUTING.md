@@ -5,7 +5,7 @@
 Python 3.10+ is sufficient. No package installation is required.
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Ibrahim-Abd-ElQader/arabic-mixed-writing-skill.git
 cd arabic-mixed-writing-skill
 python -m unittest discover -s tests -v
 ```

@@ -21,6 +21,9 @@ class Diagnostic:
 
 
 MATH_DELIMITER = re.compile(r"(?<!\\)(\\\[|\\\]|\\\(|\\\)|\$\$)")
+CURRENCY_DOLLAR = re.compile(
+    r"(?<![\\\w])\$[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d$,])"
+)
 ENVIRONMENT = re.compile(r"\\(begin|end)\{([A-Za-z*]+)\}")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 
@@ -88,9 +91,41 @@ def _check_math_grouping(expression: str, offset: int, source: str) -> list[Diag
     return found
 
 
+def _single_dollar_diagnostics(text: str, source: str) -> list[Diagnostic]:
+    """Report unmatched single-dollar math delimiters, excluding currency and escapes."""
+    found: list[Diagnostic] = []
+    currency_positions = {match.start() for match in CURRENCY_DOLLAR.finditer(source)}
+    for line_no, line in enumerate(source.splitlines(keepends=True), 1):
+        line_start = sum(len(previous) for previous in source.splitlines(keepends=True)[:line_no - 1])
+        candidates: list[int] = []
+        for index, char in enumerate(line):
+            absolute = line_start + index
+            if char != "$" or absolute in currency_positions:
+                continue
+            if absolute + 1 < len(source) and source[absolute + 1] == "$":
+                continue
+            if absolute > 0 and source[absolute - 1] == "$":
+                continue
+            backslashes = 0
+            previous = absolute - 1
+            while previous >= 0 and source[previous] == "\\":
+                backslashes += 1
+                previous -= 1
+            if backslashes % 2:
+                continue
+            candidates.append(absolute)
+        if len(candidates) % 2:
+            position = candidates[-1]
+            line, column = _line_column(text, position)
+            found.append(Diagnostic(line, column, "warning", "UNBALANCED_DOLLAR",
+                                    "Single-dollar Markdown math delimiter has no matching $"))
+    return found
+
+
 def check_math(text: str) -> list[Diagnostic]:
     found: list[Diagnostic] = []
     source = _mask_markdown_code(text)
+    found.extend(_single_dollar_diagnostics(text, source))
     active: tuple[str, int] | None = None
     math_regions: list[tuple[int, int]] = []
     closing = {r"\(": r"\)", r"\[": r"\]", "$$": "$$"}
@@ -108,7 +143,12 @@ def check_math(text: str) -> list[Diagnostic]:
         if token == closing[opener]:
             math_regions.append((body_start, match.start()))
             active = None
-        elif token in {r"\(", r"\["} or (token == "$$" and opener != "$$"):
+        elif token in {r"\)", r"\]"} or token == "$$":
+            line, column = _line_column(text, match.start())
+            found.append(Diagnostic(line, column, "error", "MISMATCHED_DELIMITER",
+                                    f"Delimiter {token} does not match opening {opener}"))
+            active = None
+        elif token in {r"\(", r"\["}:
             line, column = _line_column(text, match.start())
             found.append(Diagnostic(line, column, "error", "NESTED_DELIMITER",
                                     f"Math delimiter {token} opened before {opener} was closed"))
@@ -120,21 +160,27 @@ def check_math(text: str) -> list[Diagnostic]:
 
     for start, end in math_regions:
         found.extend(_check_math_grouping(source[start:end], start, text))
-        environment_stack: list[tuple[str, int]] = []
-        for match in ENVIRONMENT.finditer(source, start, end):
-            action, name = match.groups()
-            if action == "begin":
-                environment_stack.append((name, match.start()))
-            elif not environment_stack or environment_stack[-1][0] != name:
-                line, column = _line_column(text, match.start())
-                found.append(Diagnostic(line, column, "error", "ENVIRONMENT_MISMATCH",
-                                        f"Unexpected \\end{{{name}}}"))
-            else:
-                environment_stack.pop()
-        for name, position in environment_stack:
-            line, column = _line_column(text, position)
+
+    environment_stack: list[tuple[str, int, int]] = []
+    environment_regions: list[tuple[int, int]] = []
+    for match in ENVIRONMENT.finditer(source):
+        action, name = match.groups()
+        if action == "begin":
+            environment_stack.append((name, match.start(), match.end()))
+        elif not environment_stack or environment_stack[-1][0] != name:
+            line, column = _line_column(text, match.start())
             found.append(Diagnostic(line, column, "error", "ENVIRONMENT_MISMATCH",
-                                    f"Environment {name} has no matching \\end"))
+                                    f"Unexpected \\end{{{name}}}"))
+        else:
+            opened_name, begin, end_start = environment_stack.pop()
+            environment_regions.append((begin, match.end()))
+    for name, position, _ in environment_stack:
+        line, column = _line_column(text, position)
+        found.append(Diagnostic(line, column, "error", "ENVIRONMENT_MISMATCH",
+                                f"Environment {name} has no matching \\end"))
+
+    for start, end in environment_regions:
+        found.extend(_check_math_grouping(source[start:end], start, text))
     return found
 
 

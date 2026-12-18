@@ -30,6 +30,16 @@ class NumberTests(unittest.TestCase):
         items = check_numbers("المسافة 25 km و 30km.")
         self.assertTrue(any(i.code == "INCONSISTENT_UNIT_SPACING" for i in items))
 
+    def test_code_and_url_not_treated_as_numbers(self):
+        text = "```text\nالمسافة 25km والكود 12.3\n```\nراجع https://example.com/12.34"
+        self.assertEqual(check_numbers(text), [])
+
+    def test_thousands_separator_is_not_decimal_comma(self):
+        self.assertEqual(check_numbers("السكان: 1,024 نسمة"), [])
+
+    def test_high_precision_decimal_is_preserved(self):
+        self.assertEqual(check_numbers("الدقة = 12.12345"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

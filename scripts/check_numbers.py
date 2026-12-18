@@ -21,7 +21,7 @@ class Diagnostic:
 
 
 DECIMAL_DOT = re.compile(r"(?<![\w])[-+]?\d+\.\d+(?![\w])")
-DECIMAL_COMMA = re.compile(r"(?<![\w])[-+]?\d+,\d+(?![\w])")
+DECIMAL_COMMA = re.compile(r"(?<![\w])[-+]?\d+,\d{1,2}(?![\w])")
 DATE_DMY = re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b")
 UNIT = re.compile(
     r"(?<![\w])[-+]?(?:\d+(?:[.,]\d+)?)"
@@ -33,16 +33,37 @@ CURRENCY = re.compile(
 )
 
 
+def _mask_code_and_urls(text: str) -> str:
+    parts: list[str] = []
+    fence_marker: tuple[str, int] | None = None
+    for line in text.splitlines(keepends=True):
+        fence_match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence_marker is not None:
+            parts.append("".join("\n" if char == "\n" else " " for char in line))
+            if fence_match and fence_match.group(1)[0] == fence_marker[0] and len(fence_match.group(1)) >= fence_marker[1]:
+                fence_marker = None
+            continue
+        if fence_match:
+            fence_marker = (fence_match.group(1)[0], len(fence_match.group(1)))
+            parts.append("".join("\n" if char == "\n" else " " for char in line))
+            continue
+        line = re.sub(r"`+[^`]*`+", lambda match: " " * len(match.group(0)), line)
+        line = re.sub(r"https?://[^\s]+", lambda match: " " * len(match.group(0)), line)
+        parts.append(line)
+    return "".join(parts)
+
+
 def check_numbers(text: str) -> list[Diagnostic]:
     found: list[Diagnostic] = []
-    dot_count = len(DECIMAL_DOT.findall(text))
-    comma_count = len(DECIMAL_COMMA.findall(text))
+    source = _mask_code_and_urls(text)
+    dot_count = len(DECIMAL_DOT.findall(source))
+    comma_count = len(DECIMAL_COMMA.findall(source))
     if dot_count and comma_count:
         found.append(Diagnostic(1, 1, "warning", "MIXED_DECIMAL_SEPARATORS",
                                 "Both dot and comma decimal forms occur; confirm locale intent"))
     unit_styles: dict[str, set[bool]] = {}
     unit_locations: dict[str, list[tuple[int, int, bool]]] = {}
-    for line_no, line in enumerate(text.splitlines(), 1):
+    for line_no, line in enumerate(source.splitlines(), 1):
         for match in re.finditer(r"(?<!\w)\d+(?:[.,]\d+)?\s+(?:%|٪)", line):
             found.append(Diagnostic(line_no, match.start() + 1, "warning", "SPACED_PERCENT",
                                     "Percentage sign is separated from the number"))
